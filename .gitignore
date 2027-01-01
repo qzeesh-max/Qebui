@@ -1,0 +1,27 @@
+# Build artifacts
+build/
+build-*/
+*.o
+*.a
+*.so
+*.dylib
+
+# External sources / reference downloads
+third_party/
+
+# VM images and seeds
+vm/
+*.qcow2
+*.img
+*.iso
+*.fd
+
+# Archives
+*.tar.*
+*.zip
+
+# IDE / OS
+.DS_Store
+.vscode/
+.idea/
+compile_commands.json

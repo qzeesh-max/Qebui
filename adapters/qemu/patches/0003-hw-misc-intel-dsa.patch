@@ -1,0 +1,33 @@
+diff --git a/hw/misc/Kconfig b/hw/misc/Kconfig
+index 1543ee6..ddc9d7f 100644
+--- a/hw/misc/Kconfig
++++ b/hw/misc/Kconfig
+@@ -257,4 +257,9 @@ config XLNX_VERSAL_TRNG
+ config XLNX_ZYNQ_DDRC
+     bool
+ 
++config INTEL_DSA
++    bool
++    default y if PC_PCI
++    depends on PCI_EXPRESS
++
+ source macio/Kconfig
+diff --git a/hw/misc/meson.build b/hw/misc/meson.build
+index 23265f6..727b7cc 100644
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -152,6 +152,14 @@ system_ss.add(when: 'CONFIG_NRF51_SOC', if_true: files('nrf51_rng.c'))
+ 
+ system_ss.add(when: 'CONFIG_GRLIB', if_true: files('grlib_ahb_apb_pnp.c'))
+ 
++system_ss.add(files('intel_dsa_portal.c'))
++system_ss.add(when: 'CONFIG_INTEL_DSA', if_true: files(
++    'intel_dsa.c',
++    'qebui_core/dsa_device.c',
++    'qebui_core/dsa_engine.c',
++    'qebui_core/dsa_portal.c',
++    'qebui_core/dsa_crc_dif.c',
++))
+ system_ss.add(when: 'CONFIG_I2C_ECHO', if_true: files('i2c-echo.c'))
+ 
+ system_ss.add(when: 'CONFIG_AVR_POWER', if_true: files('avr_power.c'))

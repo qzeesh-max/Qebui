@@ -1,0 +1,54 @@
+diff --git a/hw/i386/intel_iommu.c b/hw/i386/intel_iommu.c
+index 82c3c3b..5a0cc71 100644
+--- a/hw/i386/intel_iommu.c
++++ b/hw/i386/intel_iommu.c
+@@ -5108,7 +5108,8 @@ static void vtd_init(IntelIOMMUState *s)
+     }
+ 
+     if (s->svm) {
+-        s->ecap |= VTD_ECAP_PRS | VTD_ECAP_PDS | VTD_ECAP_NWFS;
++        /* Bit 48 = SMPWC (Scalable Mode Page Walk Coherency), required by Linux SVM */
++        s->ecap |= VTD_ECAP_PRS | VTD_ECAP_PDS | VTD_ECAP_NWFS | (1ULL << 48);
+     }
+ 
+     vtd_reset_caches(s);
+@@ -5201,6 +5202,27 @@ static AddressSpace *vtd_host_dma_iommu(PCIBus *bus, void *opaque, int devfn)
+     return &vtd_as->as;
+ }
+ 
++int vtd_pasid_dma_rw(PCIDevice *dev, uint32_t pasid, hwaddr iova,
++                     void *buf, hwaddr len, bool is_write)
++{
++    X86IOMMUState *x86_iommu = x86_iommu_get_default();
++    if (!x86_iommu || !object_dynamic_cast(OBJECT(x86_iommu), TYPE_INTEL_IOMMU_DEVICE)) {
++        return pci_dma_rw(dev, iova, buf, len,
++                          is_write ? DMA_DIRECTION_FROM_DEVICE : DMA_DIRECTION_TO_DEVICE,
++                          MEMTXATTRS_UNSPECIFIED) == MEMTX_OK ? 0 : -EFAULT;
++    }
++    IntelIOMMUState *s = INTEL_IOMMU_DEVICE(x86_iommu);
++    if (!s->dmar_enabled || !s->root_scalable) {
++        return pci_dma_rw(dev, iova, buf, len,
++                          is_write ? DMA_DIRECTION_FROM_DEVICE : DMA_DIRECTION_TO_DEVICE,
++                          MEMTXATTRS_UNSPECIFIED) == MEMTX_OK ? 0 : -EFAULT;
++    }
++    VTDAddressSpace *vtd_as = vtd_find_add_as(s, pci_get_bus(dev), dev->devfn, pasid);
++    MemTxResult r = address_space_rw(&vtd_as->as, iova, MEMTXATTRS_UNSPECIFIED,
++                                     buf, len, is_write);
++    return r == MEMTX_OK ? 0 : -EFAULT;
++}
++
+ static IOMMUTLBEntry vtd_iommu_ats_do_translate(IOMMUMemoryRegion *iommu,
+                                                 hwaddr addr,
+                                                 IOMMUAccessFlags flags)
+diff --git a/include/hw/i386/intel_iommu.h b/include/hw/i386/intel_iommu.h
+index 1842ba5..4e7364e 100644
+--- a/include/hw/i386/intel_iommu.h
++++ b/include/hw/i386/intel_iommu.h
+@@ -331,4 +331,7 @@ struct IntelIOMMUState {
+ VTDAddressSpace *vtd_find_add_as(IntelIOMMUState *s, PCIBus *bus,
+                                  int devfn, unsigned int pasid);
+ 
++int vtd_pasid_dma_rw(PCIDevice *dev, uint32_t pasid, hwaddr iova,
++                     void *buf, hwaddr len, bool is_write);
++
+ #endif

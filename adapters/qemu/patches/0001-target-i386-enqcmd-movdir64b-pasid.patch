@@ -1,0 +1,647 @@
+diff --git a/target/i386/cpu.c b/target/i386/cpu.c
+index 5805d33..d8ff12a 100644
+--- a/target/i386/cpu.c
++++ b/target/i386/cpu.c
+@@ -992,6 +992,7 @@ void x86_cpu_vendor_words2str(char *dst, uint32_t vendor1,
+ #define TCG_7_0_ECX_FEATURES (CPUID_7_0_ECX_UMIP | CPUID_7_0_ECX_PKU | \
+           /* CPUID_7_0_ECX_OSPKE is dynamic */ \
+           CPUID_7_0_ECX_LA57 | CPUID_7_0_ECX_PKS | CPUID_7_0_ECX_VAES | \
++          CPUID_7_0_ECX_MOVDIR64B | CPUID_7_0_ECX_ENQCMD | \
+           TCG_7_0_ECX_RDPID)
+ 
+ #if defined CONFIG_USER_ONLY
+@@ -1009,7 +1010,8 @@ void x86_cpu_vendor_words2str(char *dst, uint32_t vendor1,
+ #define TCG_7_2_EDX_FEATURES 0
+ #define TCG_APM_FEATURES 0
+ #define TCG_6_EAX_FEATURES CPUID_6_EAX_ARAT
+-#define TCG_XSAVE_FEATURES (CPUID_XSAVE_XSAVEOPT | CPUID_XSAVE_XGETBV1)
++#define TCG_XSAVE_FEATURES (CPUID_XSAVE_XSAVEOPT | CPUID_XSAVE_XSAVEC | \
++                            CPUID_XSAVE_XGETBV1 | CPUID_XSAVE_XSAVES)
+           /* missing:
+           CPUID_XSAVE_XSAVEC, CPUID_XSAVE_XSAVES */
+ #define TCG_14_0_ECX_FEATURES 0
+@@ -1211,7 +1213,7 @@ FeatureWordInfo feature_word_info[FEATURE_WORDS] = {
+             "la57", NULL, NULL, NULL,
+             NULL, NULL, "rdpid", NULL,
+             "bus-lock-detect", "cldemote", NULL, "movdiri",
+-            "movdir64b", NULL, "sgxlc", "pks",
++            "movdir64b", "enqcmd", "sgxlc", "pks",
+         },
+         .cpuid = {
+             .eax = 7,
+@@ -1518,8 +1520,9 @@ FeatureWordInfo feature_word_info[FEATURE_WORDS] = {
+             .ecx = 1,
+             .reg = R_ECX,
+         },
+-        .migratable_flags = XSTATE_CET_U_MASK | XSTATE_CET_S_MASK |
+-            XSTATE_ARCH_LBR_MASK,
++        .tcg_features = XSTATE_PASID_MASK,
++        .migratable_flags = XSTATE_PASID_MASK | XSTATE_CET_U_MASK |
++            XSTATE_CET_S_MASK | XSTATE_ARCH_LBR_MASK,
+     },
+     [FEAT_XSAVE_XSS_HI] = {
+         .type = CPUID_FEATURE_WORD,
+@@ -2131,6 +2134,13 @@ ExtSaveArea x86_ext_save_areas[XSAVE_STATE_AREA_COUNT] = {
+             { FEAT_7_0_ECX,         CPUID_7_0_ECX_PKU },
+         },
+     },
++    [XSTATE_PASID_BIT] = {
++        .size = sizeof(XSavePASID),
++        .ecx = 1, /* supervisor state component (IA32_XSS) */
++        .features = {
++            { FEAT_7_0_ECX,         CPUID_7_0_ECX_ENQCMD },
++        },
++    },
+     [XSTATE_CET_U_BIT] = {
+         .size = sizeof(XSaveCETU),
+         .features = {
+diff --git a/target/i386/cpu.h b/target/i386/cpu.h
+index e6a1976..f1c493c 100644
+--- a/target/i386/cpu.h
++++ b/target/i386/cpu.h
+@@ -585,6 +585,8 @@ typedef enum X86Seg {
+ #define MSR_IA32_FRED_CONFIG            0x000001d4       /* FRED Entrypoint and interrupt stack level */
+ 
+ #define MSR_IA32_BNDCFGS                0x00000d90
++#define MSR_IA32_PASID                  0x00000d93
++#define MSR_IA32_PASID_VALID            (1ULL << 31)
+ #define MSR_IA32_XSS                    0x00000da0
+ #define MSR_IA32_UMWAIT_CONTROL         0xe1
+ 
+@@ -629,6 +631,7 @@ typedef enum X86Seg {
+ #define XSTATE_Hi16_ZMM_BIT             7
+ #define XSTATE_PT_BIT                   8
+ #define XSTATE_PKRU_BIT                 9
++#define XSTATE_PASID_BIT                10
+ #define XSTATE_CET_U_BIT                11
+ #define XSTATE_CET_S_BIT                12
+ #define XSTATE_ARCH_LBR_BIT             15
+@@ -646,6 +649,7 @@ typedef enum X86Seg {
+ #define XSTATE_Hi16_ZMM_MASK            (1ULL << XSTATE_Hi16_ZMM_BIT)
+ #define XSTATE_PT_MASK                  (1ULL << XSTATE_PT_BIT)
+ #define XSTATE_PKRU_MASK                (1ULL << XSTATE_PKRU_BIT)
++#define XSTATE_PASID_MASK               (1ULL << XSTATE_PASID_BIT)
+ #define XSTATE_CET_U_MASK               (1ULL << XSTATE_CET_U_BIT)
+ #define XSTATE_CET_S_MASK               (1ULL << XSTATE_CET_S_BIT)
+ #define XSTATE_ARCH_LBR_MASK            (1ULL << XSTATE_ARCH_LBR_BIT)
+@@ -672,8 +676,8 @@ typedef enum X86Seg {
+                                  XSTATE_XTILE_DATA_MASK | XSTATE_APX_MASK)
+ 
+ /* CPUID feature bits available in XSS */
+-#define CPUID_XSTATE_XSS_MASK   (XSTATE_ARCH_LBR_MASK | XSTATE_CET_U_MASK | \
+-                                 XSTATE_CET_S_MASK)
++#define CPUID_XSTATE_XSS_MASK   (XSTATE_PASID_MASK | XSTATE_ARCH_LBR_MASK | \
++                                 XSTATE_CET_U_MASK | XSTATE_CET_S_MASK)
+ 
+ #define CPUID_XSTATE_MASK       (CPUID_XSTATE_XCR0_MASK | CPUID_XSTATE_XSS_MASK)
+ 
+@@ -984,6 +988,8 @@ uint64_t x86_cpu_get_supported_feature_word(X86CPU *cpu, FeatureWord w);
+ #define CPUID_7_0_ECX_MOVDIRI           (1U << 27)
+ /* Move 64 Bytes as Direct Store Instruction */
+ #define CPUID_7_0_ECX_MOVDIR64B         (1U << 28)
++/* Enqueue Stores */
++#define CPUID_7_0_ECX_ENQCMD            (1U << 29)
+ /* Support SGX Launch Control */
+ #define CPUID_7_0_ECX_SGX_LC            (1U << 30)
+ /* Protection Keys for Supervisor-mode Pages */
+@@ -1849,6 +1855,11 @@ typedef struct XSavePKRU {
+     uint32_t padding;
+ } XSavePKRU;
+ 
++/* Ext. save area 10: PASID state */
++typedef struct XSavePASID {
++    uint64_t pasid;
++} XSavePASID;
++
+ /* Ext. save area 11: CET_U state */
+ typedef struct XSaveCETU {
+     uint64_t u_cet;
+@@ -1894,6 +1905,7 @@ QEMU_BUILD_BUG_ON(sizeof(XSaveOpmask) != 0x40);
+ QEMU_BUILD_BUG_ON(sizeof(XSaveZMM_Hi256) != 0x200);
+ QEMU_BUILD_BUG_ON(sizeof(XSaveHi16_ZMM) != 0x400);
+ QEMU_BUILD_BUG_ON(sizeof(XSavePKRU) != 0x8);
++QEMU_BUILD_BUG_ON(sizeof(XSavePASID) != 0x8);
+ QEMU_BUILD_BUG_ON(sizeof(XSaveCETU) != 0x10);
+ QEMU_BUILD_BUG_ON(sizeof(XSaveCETS) != 0x18);
+ QEMU_BUILD_BUG_ON(sizeof(XSaveArchLBR) != 0x328);
+@@ -2312,6 +2324,7 @@ typedef struct CPUArchState {
+     uint16_t fpregs_format_vmstate;
+ 
+     uint64_t xss;
++    uint64_t msr_ia32_pasid;
+     uint32_t umwait;
+ 
+     TPRAccess tpr_access_type;
+diff --git a/target/i386/helper.h b/target/i386/helper.h
+index 3f67098..9dbc601 100644
+--- a/target/i386/helper.h
++++ b/target/i386/helper.h
+@@ -187,6 +187,12 @@ DEF_HELPER_FLAGS_2(fxrstor, TCG_CALL_NO_WG, void, env, tl)
+ DEF_HELPER_FLAGS_3(xsave, TCG_CALL_NO_WG, void, env, tl, i64)
+ DEF_HELPER_FLAGS_3(xsaveopt, TCG_CALL_NO_WG, void, env, tl, i64)
+ DEF_HELPER_FLAGS_3(xrstor, TCG_CALL_NO_WG, void, env, tl, i64)
++DEF_HELPER_FLAGS_3(xsavec, TCG_CALL_NO_WG, void, env, tl, i64)
++DEF_HELPER_FLAGS_3(xsaves, TCG_CALL_NO_WG, void, env, tl, i64)
++DEF_HELPER_FLAGS_3(xrstors, TCG_CALL_NO_WG, void, env, tl, i64)
++DEF_HELPER_FLAGS_3(movdir64b, TCG_CALL_NO_WG, void, env, tl, tl)
++DEF_HELPER_FLAGS_3(enqcmd, TCG_CALL_NO_WG, void, env, tl, tl)
++DEF_HELPER_FLAGS_3(enqcmds, TCG_CALL_NO_WG, void, env, tl, tl)
+ DEF_HELPER_FLAGS_2(xgetbv, TCG_CALL_NO_WG, i64, env, i32)
+ DEF_HELPER_FLAGS_3(xsetbv, TCG_CALL_NO_WG, void, env, i32, i64)
+ DEF_HELPER_FLAGS_2(rdpkru, TCG_CALL_NO_WG, i64, env, i32)
+diff --git a/target/i386/tcg/decode-new.c.inc b/target/i386/tcg/decode-new.c.inc
+index 9c429e1..763ebb2 100644
+--- a/target/i386/tcg/decode-new.c.inc
++++ b/target/i386/tcg/decode-new.c.inc
+@@ -459,6 +459,15 @@ static void decode_group9(DisasContext *s, CPUX86State *env, X86OpEntry *entry,
+         *entry = group9_reg;
+     } else if (op == 1) {
+         *entry = REX_W(s) ? cmpxchg16b : cmpxchg8b;
++    } else if (op == 3 && !(s->prefix & (PREFIX_DATA | PREFIX_REPZ | PREFIX_REPNZ))) {
++        static const X86OpEntry xrstors = X86_OP_ENTRYr(XRSTORS, M,b, cpuid(XSAVES) p_00);
++        *entry = xrstors;
++    } else if (op == 4 && !(s->prefix & (PREFIX_DATA | PREFIX_REPZ | PREFIX_REPNZ))) {
++        static const X86OpEntry xsavec = X86_OP_ENTRYw(XSAVEC, M,b, cpuid(XSAVEC) p_00);
++        *entry = xsavec;
++    } else if (op == 5 && !(s->prefix & (PREFIX_DATA | PREFIX_REPZ | PREFIX_REPNZ))) {
++        static const X86OpEntry xsaves = X86_OP_ENTRYw(XSAVES, M,b, cpuid(XSAVES) p_00);
++        *entry = xsaves;
+     } else {
+         *entry = UNKNOWN_OPCODE;
+     }
+@@ -913,6 +922,12 @@ static const X86OpEntry opcodes_0F38_F0toFF[16][4] = {
+         {},
+         {},
+     },
++    [8] = {
++        {},
++        X86_OP_ENTRYrr(MOVDIR64B, G,y, nop,b, cpuid(MOVDIR64B)),
++        X86_OP_ENTRYrr(ENQCMDS,   G,y, nop,b, cpuid(ENQCMD)),
++        X86_OP_ENTRYrr(ENQCMD,    G,y, nop,b, cpuid(ENQCMD)),
++    },
+     [5] = {
+         X86_OP_ENTRY3(BZHI, G,y, E,y, B,y, vex13 cpuid(BMI1)),
+         {},
+@@ -2599,6 +2614,14 @@ static bool has_cpuid_feature(DisasContext *s, X86CPUIDFeature cpuid)
+ 
+     case X86_FEAT_XSAVEOPT:
+         return (s->cpuid_xsave_features & CPUID_XSAVE_XSAVEOPT);
++    case X86_FEAT_XSAVEC:
++        return (s->cpuid_xsave_features & CPUID_XSAVE_XSAVEC);
++    case X86_FEAT_XSAVES:
++        return (s->cpuid_xsave_features & CPUID_XSAVE_XSAVES);
++    case X86_FEAT_MOVDIR64B:
++        return (s->cpuid_7_0_ecx_features & CPUID_7_0_ECX_MOVDIR64B);
++    case X86_FEAT_ENQCMD:
++        return (s->cpuid_7_0_ecx_features & CPUID_7_0_ECX_ENQCMD);
+     }
+     g_assert_not_reached();
+ }
+diff --git a/target/i386/tcg/decode-new.h b/target/i386/tcg/decode-new.h
+index 9282296..4a69de1 100644
+--- a/target/i386/tcg/decode-new.h
++++ b/target/i386/tcg/decode-new.h
+@@ -133,6 +133,10 @@ typedef enum X86CPUIDFeature {
+     X86_FEAT_SSE4A,
+     X86_FEAT_XSAVE,
+     X86_FEAT_XSAVEOPT,
++    X86_FEAT_XSAVEC,
++    X86_FEAT_XSAVES,
++    X86_FEAT_MOVDIR64B,
++    X86_FEAT_ENQCMD,
+ } X86CPUIDFeature;
+ 
+ /* Execution flags */
+diff --git a/target/i386/tcg/emit.c.inc b/target/i386/tcg/emit.c.inc
+index 473f415..0c7d302 100644
+--- a/target/i386/tcg/emit.c.inc
++++ b/target/i386/tcg/emit.c.inc
+@@ -4821,3 +4821,41 @@ static void gen_XSAVEOPT(DisasContext *s, X86DecodedInsn *decode)
+     tcg_gen_concat_tl_i64(features, cpu_regs[R_EAX], cpu_regs[R_EDX]);
+     gen_helper_xsave(tcg_env, s->A0, features);
+ }
++
++static void gen_XSAVEC(DisasContext *s, X86DecodedInsn *decode)
++{
++    TCGv_i64 features = tcg_temp_new_i64();
++    tcg_gen_concat_tl_i64(features, cpu_regs[R_EAX], cpu_regs[R_EDX]);
++    gen_helper_xsavec(tcg_env, s->A0, features);
++}
++
++static void gen_XSAVES(DisasContext *s, X86DecodedInsn *decode)
++{
++    TCGv_i64 features = tcg_temp_new_i64();
++    tcg_gen_concat_tl_i64(features, cpu_regs[R_EAX], cpu_regs[R_EDX]);
++    gen_helper_xsaves(tcg_env, s->A0, features);
++}
++
++static void gen_XRSTORS(DisasContext *s, X86DecodedInsn *decode)
++{
++    TCGv_i64 features = tcg_temp_new_i64();
++    tcg_gen_concat_tl_i64(features, cpu_regs[R_EAX], cpu_regs[R_EDX]);
++    gen_helper_xrstors(tcg_env, s->A0, features);
++}
++
++static void gen_MOVDIR64B(DisasContext *s, X86DecodedInsn *decode)
++{
++    gen_helper_movdir64b(tcg_env, cpu_regs[decode->op[1].n], s->A0);
++}
++
++static void gen_ENQCMD(DisasContext *s, X86DecodedInsn *decode)
++{
++    gen_helper_enqcmd(tcg_env, cpu_regs[decode->op[1].n], s->A0);
++    set_cc_op(s, CC_OP_EFLAGS);
++}
++
++static void gen_ENQCMDS(DisasContext *s, X86DecodedInsn *decode)
++{
++    gen_helper_enqcmds(tcg_env, cpu_regs[decode->op[1].n], s->A0);
++    set_cc_op(s, CC_OP_EFLAGS);
++}
+diff --git a/target/i386/tcg/fpu_helper.c b/target/i386/tcg/fpu_helper.c
+index b812125..88ea24a 100644
+--- a/target/i386/tcg/fpu_helper.c
++++ b/target/i386/tcg/fpu_helper.c
+@@ -2810,6 +2810,84 @@ void helper_xsaveopt(CPUX86State *env, target_ulong ptr, uint64_t rfbm)
+     do_xsave(env, ptr, rfbm, inuse, inuse, GETPC());
+ }
+ 
++static uint64_t do_xsave_compacted(CPUX86State *env, target_ulong ptr,
++                                   uint64_t rfbm, uint64_t allowed,
++                                   uintptr_t ra)
++{
++    X86Access ac;
++    uint64_t inuse = get_xinuse(env);
++    uint64_t xcomp_bv;
++    uint64_t saved;
++    unsigned size, off;
++    int i;
++
++    do_xsave_chk(env, ptr, ra);
++    rfbm &= allowed;
++    if (env->msr_ia32_pasid & MSR_IA32_PASID_VALID) {
++        inuse |= XSTATE_PASID_MASK;
++    }
++    saved = rfbm & inuse;
++    xcomp_bv = rfbm | (1ULL << 63);
++    size = xsave_area_size(rfbm, true);
++    access_prepare(&ac, env, ptr, size, MMU_DATA_STORE, ra);
++
++    /* Zero the 64-byte XSAVE header before populating fields */
++    for (unsigned h = 0; h < sizeof(X86XSaveHeader); h += 8) {
++        access_stq(&ac, ptr + sizeof(X86LegacyXSaveArea) + h, 0);
++    }
++
++    if (saved & XSTATE_FP_MASK) {
++        do_xsave_fpu(&ac, ptr);
++    }
++    if (rfbm & XSTATE_SSE_MASK) {
++        do_xsave_mxcsr(&ac, ptr);
++    }
++    if (saved & XSTATE_SSE_MASK) {
++        do_xsave_sse(&ac, ptr);
++    }
++    off = sizeof(X86LegacyXSaveArea) + sizeof(X86XSaveHeader);
++    for (i = 2; i < XSAVE_STATE_AREA_COUNT; i++) {
++        uint64_t bit = 1ULL << i;
++        if (!(rfbm & bit)) {
++            continue;
++        }
++        if (x86_ext_save_areas[i].ecx & 2) {
++            off = ROUND_UP(off, 64);
++        }
++        if (saved & bit) {
++            if (bit == XSTATE_YMM_MASK) {
++                do_xsave_ymmh(&ac, ptr + off);
++            } else if (bit == XSTATE_BNDREGS_MASK) {
++                do_xsave_bndregs(&ac, ptr + off);
++            } else if (bit == XSTATE_BNDCSR_MASK) {
++                do_xsave_bndcsr(&ac, ptr + off);
++            } else if (bit == XSTATE_PKRU_MASK) {
++                do_xsave_pkru(&ac, ptr + off);
++            } else if (bit == XSTATE_PASID_MASK) {
++                access_stq(&ac, ptr + off, env->msr_ia32_pasid);
++            }
++        }
++        off += x86_ext_save_areas[i].size;
++    }
++    access_stq(&ac, ptr + XO(header.xstate_bv), saved);
++    access_stq(&ac, ptr + XO(header.xcomp_bv), xcomp_bv);
++    return saved;
++}
++
++void helper_xsavec(CPUX86State *env, target_ulong ptr, uint64_t rfbm)
++{
++    (void)do_xsave_compacted(env, ptr, rfbm, env->xcr0, GETPC());
++}
++
++void helper_xsaves(CPUX86State *env, target_ulong ptr, uint64_t rfbm)
++{
++    uintptr_t ra = GETPC();
++    if ((env->hflags & HF_CPL_MASK) != 0) {
++        raise_exception_ra(env, EXCP0D_GPF, ra);
++    }
++    (void)do_xsave_compacted(env, ptr, rfbm, env->xcr0 | env->xss, ra);
++}
++
+ static void do_xrstor_fpu(X86Access *ac, target_ulong ptr)
+ {
+     CPUX86State *env = ac->env;
+@@ -3057,11 +3135,107 @@ static void do_xrstor(X86Access *ac, target_ulong ptr,
+ 
+ #undef XO
+ 
++static void do_xrstor_compacted(CPUX86State *env, target_ulong ptr,
++                                uint64_t rfbm, uint64_t allowed,
++                                uintptr_t ra)
++{
++    X86Access ac;
++    uint64_t xstate_bv, xcomp_bv, comp_mask;
++    unsigned size, size_ext, off;
++    int i;
++
++    do_xsave_chk(env, ptr, ra);
++    size = sizeof(X86LegacyXSaveArea) + sizeof(X86XSaveHeader);
++    access_prepare(&ac, env, ptr, size, MMU_DATA_LOAD, ra);
++    xstate_bv = access_ldq(&ac, ptr + offsetof(X86XSaveArea, header.xstate_bv));
++    xcomp_bv = access_ldq(&ac, ptr + offsetof(X86XSaveArea, header.xcomp_bv));
++    if (!(xcomp_bv & (1ULL << 63))) {
++        raise_exception_ra(env, EXCP0D_GPF, ra);
++    }
++    comp_mask = xcomp_bv & ~(1ULL << 63);
++    if ((comp_mask & ~allowed) != 0 || (xstate_bv & ~comp_mask) != 0) {
++        raise_exception_ra(env, EXCP0D_GPF, ra);
++    }
++    rfbm &= allowed;
++    size_ext = xsave_area_size(comp_mask, true);
++    if (size < size_ext) {
++        access_prepare(&ac, env, ptr, size_ext, MMU_DATA_LOAD, ra);
++    }
++    if (rfbm & XSTATE_FP_MASK) {
++        if (xstate_bv & XSTATE_FP_MASK) {
++            do_xrstor_fpu(&ac, ptr);
++        } else {
++            do_fninit(env);
++            memset(env->fpregs, 0, sizeof(env->fpregs));
++        }
++    }
++    if (rfbm & XSTATE_SSE_MASK) {
++        do_xrstor_mxcsr(&ac, ptr);
++        if (xstate_bv & XSTATE_SSE_MASK) {
++            do_xrstor_sse(&ac, ptr);
++        } else {
++            do_clear_sse(env);
++        }
++    }
++    off = sizeof(X86LegacyXSaveArea) + sizeof(X86XSaveHeader);
++    for (i = 2; i < XSAVE_STATE_AREA_COUNT; i++) {
++        uint64_t bit = 1ULL << i;
++        if (!(comp_mask & bit)) {
++            continue;
++        }
++        if (x86_ext_save_areas[i].ecx & 2) {
++            off = ROUND_UP(off, 64);
++        }
++        if (rfbm & bit) {
++            if (bit == XSTATE_YMM_MASK) {
++                if (xstate_bv & bit) {
++                    do_xrstor_ymmh(&ac, ptr + off);
++                } else {
++                    do_clear_ymmh(env);
++                }
++            } else if (bit == XSTATE_BNDREGS_MASK) {
++                if (xstate_bv & bit) {
++                    do_xrstor_bndregs(&ac, ptr + off);
++                    env->hflags |= HF_MPX_IU_MASK;
++                } else {
++                    memset(env->bnd_regs, 0, sizeof(env->bnd_regs));
++                    env->hflags &= ~HF_MPX_IU_MASK;
++                }
++            } else if (bit == XSTATE_BNDCSR_MASK) {
++                if (xstate_bv & bit) {
++                    do_xrstor_bndcsr(&ac, ptr + off);
++                } else {
++                    memset(&env->bndcs_regs, 0, sizeof(env->bndcs_regs));
++                }
++                cpu_sync_bndcs_hflags(env);
++            } else if (bit == XSTATE_PKRU_MASK) {
++                uint64_t old_pkru = env->pkru;
++                if (xstate_bv & bit) {
++                    do_xrstor_pkru(&ac, ptr + off);
++                } else {
++                    env->pkru = 0;
++                }
++                if (env->pkru != old_pkru) {
++                    tlb_flush(env_cpu(env));
++                }
++            } else if (bit == XSTATE_PASID_MASK) {
++                if (xstate_bv & bit) {
++                    env->msr_ia32_pasid = access_ldq(&ac, ptr + off) &
++                        (MSR_IA32_PASID_VALID | 0xFFFFFULL);
++                } else {
++                    env->msr_ia32_pasid = 0;
++                }
++            }
++        }
++        off += x86_ext_save_areas[i].size;
++    }
++}
++
+ void helper_xrstor(CPUX86State *env, target_ulong ptr, uint64_t rfbm)
+ {
+     uintptr_t ra = GETPC();
+     X86Access ac;
+-    uint64_t xstate_bv;
++    uint64_t xstate_bv, xcomp_bv;
+     unsigned size, size_ext;
+ 
+     do_xsave_chk(env, ptr, ra);
+@@ -3069,6 +3243,11 @@ void helper_xrstor(CPUX86State *env, target_ulong ptr, uint64_t rfbm)
+     /* Begin with just the minimum size to validate the header. */
+     size = sizeof(X86LegacyXSaveArea) + sizeof(X86XSaveHeader);
+     access_prepare(&ac, env, ptr, size, MMU_DATA_LOAD, ra);
++    xcomp_bv = access_ldq(&ac, ptr + offsetof(X86XSaveArea, header.xcomp_bv));
++    if (xcomp_bv & (1ULL << 63)) {
++        do_xrstor_compacted(env, ptr, rfbm, env->xcr0, ra);
++        return;
++    }
+     if (!valid_xrstor_header(&ac, &xstate_bv, ptr)) {
+         raise_exception_ra(env, EXCP0D_GPF, ra);
+     }
+@@ -3083,6 +3262,15 @@ void helper_xrstor(CPUX86State *env, target_ulong ptr, uint64_t rfbm)
+     do_xrstor(&ac, ptr, rfbm, xstate_bv);
+ }
+ 
++void helper_xrstors(CPUX86State *env, target_ulong ptr, uint64_t rfbm)
++{
++    uintptr_t ra = GETPC();
++    if ((env->hflags & HF_CPL_MASK) != 0) {
++        raise_exception_ra(env, EXCP0D_GPF, ra);
++    }
++    do_xrstor_compacted(env, ptr, rfbm, env->xcr0 | env->xss, ra);
++}
++
+ #if defined(CONFIG_USER_ONLY)
+ void cpu_x86_fsave(CPUX86State *env, void *host, size_t len)
+ {
+diff --git a/target/i386/tcg/mem_helper.c b/target/i386/tcg/mem_helper.c
+index c15a32d..6a5271e 100644
+--- a/target/i386/tcg/mem_helper.c
++++ b/target/i386/tcg/mem_helper.c
+@@ -25,6 +25,13 @@
+ #include "qemu/atomic128.h"
+ #include "tcg/tcg.h"
+ #include "helper-tcg.h"
++#ifndef CONFIG_USER_ONLY
++#include "exec/target_page.h"
++#include "hw/core/cpu.h"
++#include "accel/tcg/probe.h"
++#include "qemu/main-loop.h"
++#include "hw/misc/intel_dsa_portal.h"
++#endif
+ 
+ void helper_boundw(CPUX86State *env, target_ulong a0, int v)
+ {
+@@ -54,3 +61,105 @@ void helper_boundl(CPUX86State *env, target_ulong a0, int v)
+         raise_exception_ra(env, EXCP05_BOUND, GETPC());
+     }
+ }
++
++static void qebui_read_desc64(CPUX86State *env, target_ulong src, uint64_t out[8], uintptr_t ra)
++{
++    for (int i = 0; i < 8; i++) {
++        out[i] = cpu_ldq_le_data_ra(env, src + (target_ulong)(i * 8), ra);
++    }
++}
++
++void helper_movdir64b(CPUX86State *env, target_ulong dst, target_ulong src)
++{
++    uintptr_t ra = GETPC();
++    uint64_t desc[8];
++    if (dst & 63) {
++        raise_exception_ra(env, EXCP0D_GPF, ra);
++    }
++    qebui_read_desc64(env, src, desc, ra);
++#ifndef CONFIG_USER_ONLY
++    void *host = NULL;
++    CPUTLBEntryFull *full = NULL;
++    probe_access_full(env, dst, 64, MMU_DATA_STORE,
++                      cpu_mmu_index(env_cpu(env), false),
++                      false, &host, &full, ra);
++    if (full) {
++        hwaddr gpa = (full->phys_addr & ~0xFFFULL) | (dst & 0xFFFULL);
++        bool locked = bql_locked();
++        if (!locked) {
++            bql_lock();
++        }
++        int rc = qebui_portal_submit(gpa, desc, 0, false,
++                                     (env->hflags & HF_CPL_MASK) == 0,
++                                     false);
++        if (!locked) {
++            bql_unlock();
++        }
++        if (rc >= 0) {
++            return;
++        }
++    }
++#endif
++    for (int i = 0; i < 8; i++) {
++        cpu_stq_le_data_ra(env, dst + (target_ulong)(i * 8), desc[i], ra);
++    }
++}
++
++static void do_enqcmd(CPUX86State *env, target_ulong dst, target_ulong src,
++                      bool supervisor, uintptr_t ra)
++{
++    uint64_t desc[8];
++    uint32_t pasid = 0;
++    bool pasid_valid = false;
++    int retry = 1;
++
++    if (supervisor && (env->hflags & HF_CPL_MASK) != 0) {
++        raise_exception_ra(env, EXCP0D_GPF, ra);
++    }
++    if (dst & 63) {
++        raise_exception_ra(env, EXCP0D_GPF, ra);
++    }
++    if (!supervisor) {
++        /* Trigger Linux fixup_pasid_exception() when IA32_PASID.VALID == 0 */
++        if (!(env->msr_ia32_pasid & MSR_IA32_PASID_VALID)) {
++            raise_exception_ra(env, EXCP0D_GPF, ra);
++        }
++        pasid = (uint32_t)(env->msr_ia32_pasid & 0xFFFFFULL);
++        pasid_valid = true;
++    }
++    qebui_read_desc64(env, src, desc, ra);
++#ifndef CONFIG_USER_ONLY
++    void *host = NULL;
++    CPUTLBEntryFull *full = NULL;
++    probe_access_full(env, dst, 64, MMU_DATA_STORE,
++                      cpu_mmu_index(env_cpu(env), false),
++                      false, &host, &full, ra);
++    if (full) {
++        hwaddr gpa = (full->phys_addr & ~0xFFFULL) | (dst & 0xFFFULL);
++        bool locked = bql_locked();
++        if (!locked) {
++            bql_lock();
++        }
++        int rc = qebui_portal_submit(gpa, desc, pasid, pasid_valid,
++                                     supervisor, true);
++        if (!locked) {
++            bql_unlock();
++        }
++        if (rc == 0) {
++            retry = 0;
++        }
++    }
++#endif
++    env->cc_src = retry ? CC_Z : 0;
++    env->cc_op = CC_OP_EFLAGS;
++}
++
++void helper_enqcmd(CPUX86State *env, target_ulong dst, target_ulong src)
++{
++    do_enqcmd(env, dst, src, false, GETPC());
++}
++
++void helper_enqcmds(CPUX86State *env, target_ulong dst, target_ulong src)
++{
++    do_enqcmd(env, dst, src, true, GETPC());
++}
+diff --git a/target/i386/tcg/system/misc_helper.c b/target/i386/tcg/system/misc_helper.c
+index 2998b1a..acbe002 100644
+--- a/target/i386/tcg/system/misc_helper.c
++++ b/target/i386/tcg/system/misc_helper.c
+@@ -203,6 +203,19 @@ void helper_wrmsr(CPUX86State *env)
+         env->pkrs = val;
+         tlb_flush(cs);
+         break;
++    case MSR_IA32_XSS:
++        if (val & ~(((uint64_t)env->features[FEAT_XSAVE_XSS_HI] << 32) |
++                    env->features[FEAT_XSAVE_XSS_LO])) {
++            goto error;
++        }
++        env->xss = val;
++        break;
++    case MSR_IA32_PASID:
++        if (val & ~(MSR_IA32_PASID_VALID | 0xFFFFFULL)) {
++            goto error;
++        }
++        env->msr_ia32_pasid = val;
++        break;
+     case MSR_VM_HSAVE_PA:
+         if (val & (0xfff | ((~0ULL) << env_archcpu(env)->phys_bits))) {
+             goto error;
+@@ -359,6 +372,12 @@ void helper_rdmsr(CPUX86State *env)
+     case MSR_IA32_PKRS:
+         val = env->pkrs;
+         break;
++    case MSR_IA32_XSS:
++        val = env->xss;
++        break;
++    case MSR_IA32_PASID:
++        val = env->msr_ia32_pasid;
++        break;
+     case MSR_VM_HSAVE_PA:
+         val = env->vm_hsave;
+         break;
