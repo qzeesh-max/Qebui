@@ -1,6 +1,14 @@
+<p align="center">
+  <img src="docs/assets/qebui-logo.png" alt="Qebui — Intel DSA Emulator Plugin Suite" width="520">
+</p>
+
 # Qebui — Intel Data Streaming Accelerator (DSA) Emulator Plugin Suite
 
 Qebui is a modular **Intel Data Streaming Accelerator (DSA 1.0/2.0, PCIe `8086:0b25`)** emulator plugin suite designed to run unmodified Linux `idxd`, `accel-config`, and **Intel Data Mover Library (`intel/DML`)** on strict hardware mode (`DML_PATH_HW`).
+
+## Why "Qebui"?
+
+In ancient Egyptian mythology, **Qebui** is the god of the **North Wind**, traditionally depicted as a winged four-headed ram (or a winged figure with four ram heads) who brings cool, swift, steady winds sweeping down the Nile valley. That imagery fits an emulator for **Intel Data Streaming Accelerator (DSA)** — a hardware engine built to move and transform parallel streams of data across memory (copy, fill, compare, delta, CRC32C, T10-DIF) with minimal CPU overhead, echoing Qebui's fourfold currents channeling swift, unimpeded flow across multiple engines and work queues.
 
 ## Architecture
 
