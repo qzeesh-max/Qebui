@@ -79,6 +79,20 @@ target_include_directories(test_vfio_user PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/in
 add_test(NAME test_vfio_user COMMAND test_vfio_user $<TARGET_FILE:qebui-dsa-vfio-user>)
 set_tests_properties(test_vfio_user PROPERTIES LABELS "host")
 
+if(QEBUI_BUILD_ADAPTER_CHECKS)
+    add_executable(test_bochs_adapter tests/test_bochs_adapter.cc)
+    target_link_libraries(test_bochs_adapter PRIVATE qebui_dsa_bochs_check)
+    target_include_directories(test_bochs_adapter PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    add_test(NAME test_bochs_adapter COMMAND test_bochs_adapter)
+    set_tests_properties(test_bochs_adapter PROPERTIES LABELS "host")
+
+    add_executable(test_vbox_adapter tests/test_vbox_adapter.c)
+    target_link_libraries(test_vbox_adapter PRIVATE qebui_dsa_vbox_check)
+    target_include_directories(test_vbox_adapter PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    add_test(NAME test_vbox_adapter COMMAND test_vbox_adapter)
+    set_tests_properties(test_vbox_adapter PROPERTIES LABELS "host")
+endif()
+
 option(QEBUI_ENABLE_QEMU_DML_TEST "Register QEMU + Intel DML hardware-path end-to-end test in CTest" ON)
 if(QEBUI_ENABLE_QEMU_DML_TEST)
     add_test(NAME test_qemu_dml COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_qemu_dml.sh)

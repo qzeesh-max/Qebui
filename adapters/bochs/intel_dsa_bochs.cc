@@ -42,11 +42,41 @@ protected:
         pci_conf[0x3D] = intpin;
     }
     void dma_read_physical(bx_phy_address addr, unsigned len, void *buf) {
-        (void)addr; std::memset(buf, 0, len);
+        if (mock_ram_ && addr < mock_ram_size_ && len <= mock_ram_size_ - addr) {
+            std::memcpy(buf, mock_ram_ + addr, len);
+        } else {
+            std::memset(buf, 0, len);
+        }
     }
     void dma_write_physical(bx_phy_address addr, unsigned len, const void *buf) {
-        (void)addr; (void)len; (void)buf;
+        if (mock_ram_ && addr < mock_ram_size_ && len <= mock_ram_size_ - addr) {
+            std::memcpy(mock_ram_ + addr, buf, len);
+        }
     }
+    void record_msix(uint16_t vec) {
+        msix_count_++;
+        last_msix_vec_ = vec;
+    }
+public:
+    void set_mock_ram(uint8_t *ram, size_t sz) {
+        mock_ram_ = ram;
+        mock_ram_size_ = sz;
+    }
+    Bit8u pci_conf_u8(Bit8u off) const {
+        return pci_conf[off];
+    }
+    Bit16u pci_conf_u16(Bit8u off) const {
+        Bit16u v = 0;
+        std::memcpy(&v, pci_conf + off, sizeof(v));
+        return v;
+    }
+    uint32_t msix_count() const { return msix_count_; }
+    uint16_t last_msix_vec() const { return last_msix_vec_; }
+private:
+    uint8_t *mock_ram_ = nullptr;
+    size_t mock_ram_size_ = 0;
+    uint32_t msix_count_ = 0;
+    uint16_t last_msix_vec_ = 0;
 };
 #else
 #include "iodev.h"
@@ -130,13 +160,73 @@ private:
     }
 
     static void s_trigger_msix(void *opaque, uint16_t vector) {
+#ifdef QEBUI_BOCHS_STANDALONE_CHECK
+        static_cast<bx_intel_dsa_c *>(opaque)->record_msix(vector);
+#else
         (void)opaque; (void)vector;
+#endif
     }
 
     qebui_dsa_device_t *dsa_ = nullptr;
 };
 
-#ifndef QEBUI_BOCHS_STANDALONE_CHECK
+#ifdef QEBUI_BOCHS_STANDALONE_CHECK
+extern "C" {
+
+void *qebui_bochs_test_create(uint8_t *ram, size_t ram_size) {
+    auto *dev = new bx_intel_dsa_c();
+    dev->set_mock_ram(ram, ram_size);
+    return dev;
+}
+
+void qebui_bochs_test_destroy(void *obj) {
+    delete static_cast<bx_intel_dsa_c *>(obj);
+}
+
+void qebui_bochs_test_init(void *obj) {
+    static_cast<bx_intel_dsa_c *>(obj)->init();
+}
+
+void qebui_bochs_test_reset(void *obj) {
+    static_cast<bx_intel_dsa_c *>(obj)->reset(0);
+}
+
+uint8_t qebui_bochs_test_pci_conf_u8(void *obj, uint8_t off) {
+    return static_cast<bx_intel_dsa_c *>(obj)->pci_conf_u8(off);
+}
+
+uint16_t qebui_bochs_test_pci_conf_u16(void *obj, uint8_t off) {
+    return static_cast<bx_intel_dsa_c *>(obj)->pci_conf_u16(off);
+}
+
+uint32_t qebui_bochs_test_bar0_read(void *obj, uint64_t off, unsigned len) {
+    return static_cast<bx_intel_dsa_c *>(obj)->mmio_bar0_read(off, len);
+}
+
+void qebui_bochs_test_bar0_write(void *obj, uint64_t off, uint32_t val, unsigned len) {
+    static_cast<bx_intel_dsa_c *>(obj)->mmio_bar0_write(off, val, len);
+}
+
+void qebui_bochs_test_bar2_write(void *obj, uint64_t off, const void *data, unsigned len) {
+    static_cast<bx_intel_dsa_c *>(obj)->portal_bar2_write(off, data, len);
+}
+
+int qebui_bochs_test_bar2_enqcmd(void *obj, uint64_t off, const void *desc64,
+                                 uint32_t pasid, bool pasid_valid, bool priv) {
+    return static_cast<bx_intel_dsa_c *>(obj)->portal_bar2_enqcmd(
+        off, desc64, pasid, pasid_valid, priv);
+}
+
+uint32_t qebui_bochs_test_msix_count(void *obj) {
+    return static_cast<bx_intel_dsa_c *>(obj)->msix_count();
+}
+
+uint16_t qebui_bochs_test_last_msix_vec(void *obj) {
+    return static_cast<bx_intel_dsa_c *>(obj)->last_msix_vec();
+}
+
+} /* extern "C" */
+#else
 static bx_intel_dsa_c *theIntelDSA = nullptr;
 PLUGIN_ENTRY_FOR_MODULE(intel_dsa)
 {

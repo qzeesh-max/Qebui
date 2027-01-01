@@ -25,8 +25,8 @@ Qebui separates Intel DSA device semantics from any single hypervisor via a smal
 |---|---|---|
 | **QEMU `v11.1.1` (x86_64 TCG)** | `adapters/qemu/intel_dsa.c`, `intel_dsa_portal.{h,c}`, 3 patches in `adapters/qemu/patches/` | End-to-end verified with Linux `idxd`, `accel-config`, SVA/PASID, and real `intel/DML` (`DML_PATH_HW`) |
 | **`vfio-user` (Linux QEMU 10.1+ / Cloud Hypervisor)** | `adapters/vfio-user/dsa_vfio_user.c` (`qebui-dsa-vfio-user`) | Built & verified via `test_vfio_user` over UNIX socket (`SCM_RIGHTS` DMA & IRQ fds) |
-| **Bochs** | `adapters/bochs/intel_dsa_bochs.cc` | PCI plugin adapter, standalone compile-check target verified |
-| **VirtualBox PDM** | `adapters/virtualbox/intel_dsa_vbox.c` | PDM PCIe adapter, standalone compile-check target verified |
+| **Bochs** | `adapters/bochs/intel_dsa_bochs.cc` | PCI plugin adapter, behavioral host test verified (`test_bochs_adapter`) |
+| **VirtualBox PDM** | `adapters/virtualbox/intel_dsa_vbox.c` | PDM PCIe adapter, behavioral host test verified (`test_vbox_adapter`) |
 | **Generic / Custom Emulators** | `libqebui_dsa_plugin` (`include/qebui/dsa_plugin.h`) | Verified via `dlopen()` in `test_plugin_abi` |
 
 ### QEMU Patches (`adapters/qemu/patches/`)
@@ -43,7 +43,7 @@ Stock QEMU `v11.1.1` lacks several x86/VT-d features required by Linux `idxd` an
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build
 
-# Full regular test target (4 host tests + QEMU/Intel DML e2e test):
+# Full regular test target (6 host tests + QEMU/Intel DML e2e test):
 ctest --test-dir build --output-on-failure
 
 # Fast host-only tests:
@@ -53,11 +53,13 @@ ctest --test-dir build -L host --output-on-failure
 ctest --test-dir build -L dml --output-on-failure
 ```
 
-All core and adapter targets compile cleanly with `-Wall -Wextra -Werror`. The regular CTest target registers 5 tests:
+All core and adapter targets compile cleanly with `-Wall -Wextra -Werror`. The regular CTest target registers 7 tests:
 - `test_core_regs` (`host`) — BAR0 capability registers, table offsets, `CMD` state machine, `WQCFG`.
 - `test_core_ops` (`host`) — All 17 DSA opcodes (including 4096B T10-DIF with inverted CRC seed/result, `BATCH`, `DUALCAST`, `COMPVAL`, delta roundtrip, page fault reporting, SWQ `enqcmd`, DWQ streamed writes).
 - `test_plugin_abi` (`host`) — Dynamic `dlopen()` loading of `libqebui_dsa_plugin`.
 - `test_vfio_user` (`host`) — UNIX socket `vfio-user` v0 handshake, BAR0/BAR2, DMA mmap, and IRQ signaling.
+- `test_bochs_adapter` (`host`) — Bochs PCI plugin adapter against mock guest RAM & MSI-X sink (`init`, PCI config, BAR0/BAR2 DWQ `MEMMOVE`/`MEMFILL`/`COPY_CRC`, `RCI`, PASID rejection, reset).
+- `test_vbox_adapter` (`host`) — VirtualBox PDM adapter against mock guest RAM & MSI-X sink (`construct`, BAR0/BAR2 DWQ `MEMMOVE`/`MEMFILL`/`COPY_CRC`, `RCI`, page-fault reporting, PASID rejection, reset).
 - `test_qemu_dml` (`qemu;dml;e2e`) — Runs [tests/test_qemu_dml.sh](tests/test_qemu_dml.sh), which boots the patched QEMU VM with `-snapshot` (idempotent, read-only base disk), asserts `pasid_enabled == 1` and `numa_node == 0`, runs `dml_smoke_test`, executes **all 20 upstream `intel/DML` functional `hw_path` CTest binaries**, and executes **upstream `intel/DML`'s `tools/tests/tests --path=hw` suite** (GoogleTest across core, Job API, and High-Level C++ API). Automatically skips (`SKIP_RETURN_CODE 77`) when QEMU or `vm/` artifacts are not built locally; disable explicitly with `-DQEBUI_ENABLE_QEMU_DML_TEST=OFF`.
 
 ## Reproducing QEMU & Linux VM Verification with Real Intel DML
@@ -89,7 +91,7 @@ All core and adapter targets compile cleanly with `-Wall -Wextra -Werror`. The r
 ## Verified Results
 
 ### Regular CTest Suite (`ctest --test-dir build --output-on-failure`)
-All **5/5 (`100%`)** test targets pass in **~1m41s**: `test_core_regs`, `test_core_ops`, `test_plugin_abi`, `test_vfio_user`, and `test_qemu_dml`.
+All **7/7 (`100%`)** test targets are registered (6 fast host tests + `test_qemu_dml`): `test_core_regs`, `test_core_ops`, `test_plugin_abi`, `test_vfio_user`, `test_bochs_adapter`, `test_vbox_adapter`, and `test_qemu_dml`.
 
 ### Guest Linux (`Ubuntu 24.04`, kernel `6.8.0-155-generic`)
 - `x86/fpu: Supporting XSAVE feature 0x400: 'PASID state'`

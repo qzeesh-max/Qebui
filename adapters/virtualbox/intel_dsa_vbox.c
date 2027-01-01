@@ -14,7 +14,11 @@
 #ifdef QEBUI_VBOX_STANDALONE_CHECK
 /* Minimal stub types mirroring VirtualBox PDM device API */
 typedef struct PDMDEVINS {
-    void *pvInstanceData;
+    void    *pvInstanceData;
+    uint8_t *pMockRam;
+    size_t   cbMockRam;
+    uint32_t cMsixRaised;
+    uint16_t uLastMsixVec;
 } PDMDEVINS;
 typedef PDMDEVINS *PPDMDEVINS;
 typedef uint64_t RTGCPHYS;
@@ -44,8 +48,12 @@ static int vbox_dma_read(void *opaque, uint32_t pasid, bool pasid_en, bool priv,
     }
     QebuiVBoxDSA *self = (QebuiVBoxDSA *)opaque;
 #ifdef QEBUI_VBOX_STANDALONE_CHECK
-    (void)self; (void)addr;
-    memset(buf, 0, len);
+    if (!self->pDevIns->pMockRam ||
+        addr >= self->pDevIns->cbMockRam ||
+        len > self->pDevIns->cbMockRam - addr) {
+        return -EFAULT;
+    }
+    memcpy(buf, self->pDevIns->pMockRam + addr, len);
     return 0;
 #else
     return PDMDevHlpPhysRead(self->pDevIns, (RTGCPHYS)addr, buf, len) == VINF_SUCCESS
@@ -62,7 +70,12 @@ static int vbox_dma_write(void *opaque, uint32_t pasid, bool pasid_en, bool priv
     }
     QebuiVBoxDSA *self = (QebuiVBoxDSA *)opaque;
 #ifdef QEBUI_VBOX_STANDALONE_CHECK
-    (void)self; (void)addr; (void)buf; (void)len;
+    if (!self->pDevIns->pMockRam ||
+        addr >= self->pDevIns->cbMockRam ||
+        len > self->pDevIns->cbMockRam - addr) {
+        return -EFAULT;
+    }
+    memcpy(self->pDevIns->pMockRam + addr, buf, len);
     return 0;
 #else
     return PDMDevHlpPhysWrite(self->pDevIns, (RTGCPHYS)addr, buf, len) == VINF_SUCCESS
@@ -74,7 +87,8 @@ static void vbox_trigger_msix(void *opaque, uint16_t vector)
 {
     QebuiVBoxDSA *self = (QebuiVBoxDSA *)opaque;
 #ifdef QEBUI_VBOX_STANDALONE_CHECK
-    (void)self; (void)vector;
+    self->pDevIns->cMsixRaised++;
+    self->pDevIns->uLastMsixVec = vector;
 #else
     PDMDevHlpPCISetIrq(self->pDevIns, (int)vector, 1);
 #endif
@@ -140,3 +154,10 @@ void qebui_vbox_dsa_reset(PPDMDEVINS pDevIns)
         qebui_dsa_reset(self->dsa);
     }
 }
+
+#ifdef QEBUI_VBOX_STANDALONE_CHECK
+size_t qebui_vbox_dsa_instance_size(void)
+{
+    return sizeof(QebuiVBoxDSA);
+}
+#endif
